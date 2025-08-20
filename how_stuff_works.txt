@@ -1,0 +1,49 @@
+Created Mono Repo Using Turbo Repo and Bun for its S3 Integration out of the box
+This was supposed to be a quick MVP(minimum viable product) which turned out to be a very slow MVP, but yeah after a while i have completed it!
+
+Tech Used:
+Language: TypeScript
+Package Manager: Bun
+Front End: Next.js , Tailwind, ShadCN (UI Library)
+Authentication: Clerk
+Back End: Express
+        External API: Fal.ai (For Image Generation)
+        Inbuilt: S3 Client(Bun)
+DB: Postgresql (using online neondb under the name image_gen)
+ORM: Prisma
+
+
+Workflow:
+    To Train:
+        First Approach: When the user uploads the images to the client it sends the images to s3 which in turn sends a list of image urls
+        forward this request to backend, it will make an entry in the database that the request has reached the queue 
+        This request will be picked up by the worker service which will then perform the task of fetching the images from s3 zipping it uploading the zipped file to s3 getting its url then sending it to fal.ai to train the model, while tihs is happening the worker will keep on updating the status of the task at hand. Then after training the model after while(like 10-15 min) if it suceeds in training the model fal.ai will hit the backend via the provided web hook to let the backend know that the model has been trained, if training failed then to it will tell the backend that the process failed and it will be updated in db
+
+        Second Approach: When the user uploads the images to the client the client sends it zips it using the JSZip library and then sends it to s3 and the s3 sends back an URL which is then sent to the backend, then the backend send this url to fal.ai to train the selected model on the provided images, and during this process the backend keeps on updating the status of the request in db, after training fal.ai hits the webhook which was provided to it in the /generate request with the body containing tensor_path 
+
+    To Generate:
+        We take prompt from the user as input, no of images as input, we can forward this request to fal.ai directly with the respective training model of the user, fal.ai will generate the image(10-15 sec), meanwhile the user will keep on polling the server ("has this image been generated?") if status of db is yes we send 200 staus code, if the status of db is still training return bad response stating "image not generated" whenever it generated we update the user and send the images
+
+    Using Pre-Signed Url:
+        Before sending files to s3 the browser first seeks permission from the backend to send images to s3, we cant just allow the browser to send files to out s3. What we do is the browser first hits the /pre-signed url endpoint and asks the backend for the pre-signed url providing access control to a degree
+
+Problem Faced:
+1. Getting Images from the user and storing it in the S3 Bucket
+    Problem: 
+
+    To train the fal.ai model the server need to send the url of the zip file of the images uploaded by the user when the user hits the /train endpoint
+    When the user uploads the images from the frontend what we do is we send those images to the s3 bucket and get a list of urls which is then sent to the server
+    Now the server somehow needs to fetch these images from s3, create a zip file, upload the zip file to s3 then get the url of the zip file and then send this zip file url to fal.ai to train the model which is quite hectic
+    
+    Now to solve this problem i thought of creating a seperate service, where i would create some sort of task queue or task manager using redis which would do the task of getting images, creating zip file, uploading zip file, sending it to fal.ai  (But this idea was scrapped)
+
+    But then a library called JSZip came to save me, using this library the client can create a zip file of the photos provided by the user and then send it to the s3 bucket which will return the zipfile url which will be sent to the /training endpoint via the body, 
+    because of this library a lot of the load on the backend server was lifted (also no workers needed as that task is now dealt by the client itself)
+
+
+
+
+DB Schema:
+    User (Clerk will update this table)
+    Images ->(linked to) Models ->(linked to) Training Images
+    packs ->(linked to) prompts
